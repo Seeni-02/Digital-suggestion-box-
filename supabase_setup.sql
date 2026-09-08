@@ -443,13 +443,25 @@ CREATE POLICY "Allow delete suggestions" ON suggestions
 FOR DELETE USING (true);
 
 -- 7.5 PRIVATE COMPLAINTS
-DROP POLICY IF EXISTS "Allow public insert to private_complaints" ON private_complaints;
-DROP POLICY IF EXISTS "Allow public access to private_complaints" ON private_complaints;
+-- Drop ALL existing policies first (clean slate to avoid conflicts)
+DO $$
+DECLARE
+    pol RECORD;
+BEGIN
+    FOR pol IN 
+        SELECT policyname FROM pg_policies 
+        WHERE tablename = 'private_complaints' AND schemaname = 'public'
+    LOOP
+        EXECUTE format('DROP POLICY IF EXISTS %I ON private_complaints', pol.policyname);
+    END LOOP;
+END $$;
+
+-- Allow ANYONE to submit a complaint (no auth required)
 CREATE POLICY "Allow public insert to private_complaints" 
 ON private_complaints FOR INSERT 
 WITH CHECK (true);
 
-DROP POLICY IF EXISTS "Allow authorized read on private_complaints" ON private_complaints;
+-- Allow admin/department users + own submitter to read
 CREATE POLICY "Allow authorized read on private_complaints" 
 ON private_complaints FOR SELECT 
 USING (
@@ -464,19 +476,54 @@ USING (
     (auth.jwt() IS NULL)
 );
 
-DROP POLICY IF EXISTS "Allow admin update on private_complaints" ON private_complaints;
 CREATE POLICY "Allow admin update on private_complaints" 
 ON private_complaints FOR UPDATE 
 USING (true) WITH CHECK (true);
 
-DROP POLICY IF EXISTS "Allow admin delete on private_complaints" ON private_complaints;
 CREATE POLICY "Allow admin delete on private_complaints" 
 ON private_complaints FOR DELETE 
 USING (true);
 
 
 -- ======================================================
--- 8. SUPABASE REALTIME
+-- 8. SECURE RPC FOR PRIVATE COMPLAINT SUBMISSION
+-- (SECURITY DEFINER bypasses RLS — most reliable insert method)
+-- ======================================================
+CREATE OR REPLACE FUNCTION submit_private_complaint(
+  p_id TEXT,
+  p_type TEXT,
+  p_text TEXT,
+  p_student_name TEXT,
+  p_register_number TEXT,
+  p_class TEXT,
+  p_department TEXT,
+  p_mobile_number TEXT,
+  p_email TEXT,
+  p_college_id TEXT,
+  p_date TEXT,
+  p_terms_accepted_at TEXT
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+  INSERT INTO private_complaints (
+    id, type, text, student_name, register_number,
+    class, department, mobile_number, email,
+    college_id, status, date, terms_accepted,
+    terms_accepted_at, created_at
+  ) VALUES (
+    p_id, p_type, p_text, p_student_name, p_register_number,
+    p_class, p_department, p_mobile_number, p_email,
+    p_college_id, 'pending', p_date, true, p_terms_accepted_at, NOW()
+  );
+END;
+$$;
+
+
+-- ======================================================
+-- 9. SUPABASE REALTIME
 -- ======================================================
 DO $$ 
 BEGIN

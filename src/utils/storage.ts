@@ -389,7 +389,7 @@ export const getPrivateComplaints = async (collegeId?: string): Promise<PrivateC
   }
 };
 
-// Add private complaint
+// Add private complaint — uses SECURITY DEFINER RPC to bypass RLS
 export const addPrivateComplaint = async (
   complaint: Omit<PrivateComplaint, 'id' | 'date' | 'status' | 'termsAcceptedAt'>
 ): Promise<PrivateComplaint> => {
@@ -398,41 +398,50 @@ export const addPrivateComplaint = async (
   const dateStr = now.toLocaleDateString('en-GB');
   const nowIso = now.toISOString();
 
-  const dbData: Partial<DbPrivateComplaintRow> = {
-    id: newId,
-    type: complaint.type,
-    text: complaint.text,
-    student_name: complaint.studentName,
-    register_number: complaint.registerNumber,
-    class: complaint.class,
-    department: complaint.department,
-    mobile_number: complaint.mobileNumber,
-    email: complaint.email,
-    college_id: complaint.collegeId,
-    status: 'pending',
-    date: dateStr,
-    created_at: nowIso,
-    terms_accepted: true,
-    terms_accepted_at: nowIso,
-  };
-
   // Record private complaint timestamp for 24h rate limiting
   if (complaint.email) {
     localStorage.setItem(`dsb_rate_limit_private_${complaint.email}`, Date.now().toString());
   }
 
   try {
-    const { data, error } = await supabase
-      .from('private_complaints')
-      .insert([dbData])
-      .select()
-      .single();
+    // Use RPC (SECURITY DEFINER) to bypass RLS on private_complaints table
+    const { error } = await supabase.rpc('submit_private_complaint', {
+      p_id: newId,
+      p_type: complaint.type,
+      p_text: complaint.text,
+      p_student_name: complaint.studentName,
+      p_register_number: complaint.registerNumber,
+      p_class: complaint.class,
+      p_department: complaint.department,
+      p_mobile_number: complaint.mobileNumber,
+      p_email: complaint.email,
+      p_college_id: complaint.collegeId,
+      p_date: dateStr,
+      p_terms_accepted_at: nowIso,
+    });
 
     if (error) {
-      console.error('Error adding private complaint to Supabase:', error);
-      throw new Error(`Supabase Error (${error.code || 'RLS'}): ${error.message}`);
+      console.error('Error adding private complaint via RPC:', error);
+      throw new Error(`Supabase Error (${error.code || 'RPC'}): ${error.message}`);
     }
-    return mapDbPrivateComplaint(data as DbPrivateComplaintRow);
+
+    // Return a locally constructed complaint object (RPC returns void)
+    return {
+      id: newId,
+      type: complaint.type,
+      text: complaint.text,
+      studentName: complaint.studentName,
+      registerNumber: complaint.registerNumber,
+      class: complaint.class,
+      department: complaint.department,
+      mobileNumber: complaint.mobileNumber,
+      email: complaint.email,
+      collegeId: complaint.collegeId,
+      status: 'pending',
+      date: dateStr,
+      termsAccepted: true,
+      termsAcceptedAt: nowIso,
+    };
   } catch (error) {
     console.error('Exception in addPrivateComplaint:', error);
     throw error;

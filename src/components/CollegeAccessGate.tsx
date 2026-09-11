@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { verifyCollegeCode, verifyAccessCode } from '../services/collegeService';
+import { verifyCollegeCode } from '../services/collegeService';
 
 interface CollegeAccessGateProps {
   onVerified: (collegeId: string, collegeName: string) => void;
@@ -22,21 +22,15 @@ const CollegeAccessGate: React.FC<CollegeAccessGateProps> = ({ onVerified }) => 
 
     setLoading(true);
     try {
-      // First try verifyCollegeCode (college-level code)
+      // Only accept the official college-level code (e.g. NANDHA-ASC)
+      // Department/admin access codes (e.g. ADMIN@NANDHA) are NOT accepted here
       const college = await verifyCollegeCode(trimmed);
       if (college && college.isActive) {
         onVerified(college.id, college.name);
         return;
       }
 
-      // Fallback: try verifyAccessCode — any valid access code reveals the college
-      const result = await verifyAccessCode(trimmed);
-      if (result.valid && result.collegeId && result.collegeName) {
-        onVerified(result.collegeId, result.collegeName);
-        return;
-      }
-
-      setError('Invalid college access code. Please contact your college administration.');
+      setError('Invalid college access code. Please use your official college code (e.g. NANDHA-ASC).');
     } catch (err) {
       console.error('College gate verification error:', err);
       setError('Unable to verify code. Please check your internet connection and try again.');
